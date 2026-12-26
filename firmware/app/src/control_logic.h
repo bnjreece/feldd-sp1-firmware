@@ -6,6 +6,7 @@
 typedef struct {
     uint16_t last_sent_raw;   // 12-bit value at last emitted CC
     uint8_t  initialized;
+    uint8_t  waiting_for_move;
 } fader_t;
 
 // Returns 0..127 CC value to send, or -1 to suppress (jitter / no change).
@@ -63,6 +64,11 @@ int takeover_arm(takeover_t *t, uint8_t phys_cc, uint8_t target);
 // pending, or the physical CC just crossed the target - pending then cleared);
 // returns 0 to keep suppressing.
 int takeover_step(takeover_t *t, uint8_t phys_cc);
+
+// On layer changes, clear initialized and set waiting_for_move for a silent
+// baseline. A negative target means no previous CC on this layer.
+int fader_update_bank(fader_t *f, takeover_t *pickup, uint16_t raw, int rail_loaded,
+                      int target);
 
 // Returns index of matched level, or -1 (idle / between plateaus).
 int ladder_decode(uint16_t raw12, const uint16_t *levels, size_t n, uint16_t tol);
