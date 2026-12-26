@@ -179,7 +179,7 @@ static void chord_flush_all(void);
  * its previous value until the physical fader CROSSES it, then resumes normal
  * snappy tracking - no value jump. The per-fader/per-layer memory lives in the
  * pure, host-tested layer_takeover.h (last_cc + valid, indexed [fader][layer]);
- * the valid flag gates the first-ever emit on a layer (seed). g_takeover_arm
+ * the valid flag distinguishes a remembered target from a new layer. g_takeover_arm
  * defers the catch setup to the next fader read (which has a fresh position).
  * Profile switches DO jump (they re-arm + clear this), matching prior behavior. */
 static takeover_t            g_takeover[NUM_FADERS];
@@ -219,6 +219,7 @@ static void faders_rearm(void)
 {
     for (int i = 0; i < NUM_FADERS; i++) {
         g_fader[i].initialized = 0;
+        g_fader[i].waiting_for_move = 0;
     }
 }
 
@@ -1460,6 +1461,10 @@ int main(void)
          * new 0/1/2 class collapses to loaded/idle exactly as before. */
         fader_settle = fader_settle_step(rail_loaded != 0, fader_rail_prev != 0, fader_settle);
         fader_rail_prev = rail_loaded;
+        /* The rocker combo runs after layer_now was sampled. Wait for release
+         * and rail settling before taking the new layer's baseline. */
+        if (g_combo.latched & ((1u << 7) | (1u << 8))) fader_settle = FADER_SETTLE_TICKS;
+        layer_now = gesture_layer(&shift_gesture);
         if (fader_settle == 0) {
             for (int idx = 0; idx < NUM_FADERS; idx++) {
                 int raw = controls_read_raw(2 + idx);
@@ -1470,29 +1475,17 @@ int main(void)
                  * (proportional to position + the button's rail class) so a button press
                  * never dips the CC, while fine 1-CC moves still track (petercolombo). */
                 uint16_t raw_c = fader_rail_compensate((uint16_t)raw, rail_loaded);
-                uint8_t phys_cc = fader_raw_to_cc(raw_c);
-
-                /* Soft-takeover: a pending arm from a shift toggle sets up the
-                 * catch against the new bank's last value (or seeds if this bank
-                 * was never sent in this profile). initialized=0 forces a clean
-                 * re-emit the moment the catch releases. */
+                int target = -1;
                 if (g_takeover_arm[idx]) {
                     g_takeover_arm[idx] = 0;
                     if (layer_takeover_valid(&g_layer_takeover, idx, layer_now)) {
-                        takeover_arm(&g_takeover[idx], phys_cc,
-                                     layer_takeover_last(&g_layer_takeover, idx, layer_now));
-                    } else {
-                        g_takeover[idx].pending = 0;   /* seed: nothing to catch */
+                        target = layer_takeover_last(&g_layer_takeover, idx, layer_now);
                     }
                     g_fader[idx].initialized = 0;
+                    g_fader[idx].waiting_for_move = 1;
                 }
-                /* While catching, suppress emits until the fader crosses the held
-                 * value; the host keeps showing that value, so no jump. */
-                if (!takeover_step(&g_takeover[idx], phys_cc)) {
-                    continue;
-                }
-
-                int cc = fader_update_rail(&g_fader[idx], raw_c, rail_loaded);
+                int cc = fader_update_bank(&g_fader[idx], &g_takeover[idx], raw_c,
+                                           rail_loaded, target);
                 if (cc >= 0) {
                     /* BPM fader: when the active profile's clock is on and this is its
                      * assigned BPM fader, the fader sets the TEMPO instead of sending

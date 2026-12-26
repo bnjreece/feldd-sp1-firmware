@@ -106,6 +106,27 @@ int takeover_step(takeover_t *t, uint8_t phys_cc)
     return 0;       // still suppressing
 }
 
+int fader_update_bank(fader_t *f, takeover_t *pickup, uint16_t raw, int rail_loaded,
+                      int target)
+{
+    uint8_t cc = fader_raw_to_cc(raw);
+    if (!f->initialized && f->waiting_for_move) {
+        f->last_sent_raw = raw;
+        f->initialized = 1;
+        f->waiting_for_move = 1;
+        takeover_arm(pickup, cc, target < 0 ? cc : (uint8_t)target);
+        return -1;
+    }
+    if (f->waiting_for_move) {
+        // Reject residual rocker rail sag, even at a quantization boundary.
+        int delta = (int)raw - f->last_sent_raw;
+        if (delta > -48 && delta < 48) return -1;
+        f->waiting_for_move = 0;
+    }
+    if (!takeover_step(pickup, cc)) return -1;
+    return fader_update_rail(f, raw, rail_loaded);
+}
+
 int ladder_decode(uint16_t raw12, const uint16_t *levels, size_t n, uint16_t tol)
 {
     for (size_t i = 0; i < n; i++) {

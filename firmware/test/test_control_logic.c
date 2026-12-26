@@ -160,7 +160,44 @@ static void test_fader_rail_compensation_cancels_droop(void) {
     assert(fader_update_rail(&f, fader_rail_compensate(2824, 2), 2) == -1);
 }
 
+static void test_bank_is_silent_until_moved(void) {
+    fader_t f = {0};
+    takeover_t t = {0};
+    assert(fader_update_bank(&f, &t, 2881, 0, -1) == fader_raw_to_cc(2881));
+    f.initialized = 0;
+    f.waiting_for_move = 1;
+    assert(fader_update_bank(&f, &t, 2881, 0, -1) == -1);
+    assert(fader_update_bank(&f, &t, 2852, 1, -1) == -1);
+    assert(fader_update_bank(&f, &t, 2881, 0, -1) == -1);
+    assert(fader_update_bank(&f, &t, 3000, 0, -1) == fader_raw_to_cc(3000));
+    assert(fader_update_bank(&f, &t, 3030, 0, -1) == fader_raw_to_cc(3030));
+    f.initialized = 0;
+    f.waiting_for_move = 1;
+    assert(fader_update_bank(&f, &t, 2881, 0, 100) == -1);
+    assert(fader_update_bank(&f, &t, 2881, 0, 100) == -1);
+    assert(fader_update_bank(&f, &t, 0, 0, 100) == 0);
+}
+
+static void test_bank_pickup_and_rearm(void) {
+    fader_t f = {0};
+    takeover_t t = {0};
+    f.waiting_for_move = 1;
+    assert(fader_update_bank(&f, &t, 3650, 0, 50) == -1);
+    assert(fader_update_bank(&f, &t, 2000, 0, 50) == -1);
+    assert(fader_update_bank(&f, &t, 1400, 0, 50) == fader_raw_to_cc(1400));
+    f.initialized = 0;
+    f.waiting_for_move = 1;
+    assert(fader_update_bank(&f, &t, 0, 0, 100) == -1);
+    assert(fader_update_bank(&f, &t, 1000, 0, 100) == -1);
+    f.initialized = 0;
+    f.waiting_for_move = 1;
+    assert(fader_update_bank(&f, &t, 1000, 0, -1) == -1);
+    assert(fader_update_bank(&f, &t, 1100, 0, -1) == fader_raw_to_cc(1100));
+}
+
 int main(void) {
+    test_bank_is_silent_until_moved();
+    test_bank_pickup_and_rearm();
     test_fader_rescales_to_full_0_127();
     test_fader_suppresses_jitter_and_duplicates();
     test_fader_hysteresis_boundary_emits();
